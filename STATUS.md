@@ -1,7 +1,7 @@
 # Antigravity Orbit（反重力星盘）架构与状态台账（STATUS.md）
 
-> **定位**：Antigravity 原生内嵌 MCP App 插件「Antigravity Orbit · 三池监工台（`antigravity-orbit`）」+ 零依赖 Codex CLI `git worktree` 隔离续缓存编排器。
-> **最后更新**：2026-12-17（当前稳定基线：v0.1.0，已完成并发星轨 0.5s 实时心跳修复与插件标识统一至 `antigravity-orbit`）。
+> **定位**：Antigravity MCP App 侧边栏与独立本地 Web 双模控制台「Antigravity Orbit · 三池监工台（`antigravity-orbit`）」+ 零依赖 Codex CLI `git worktree` 隔离续缓存编排器。
+> **最后更新**：2026-12-17（当前稳定基线：v0.2.0，已支持独立本地 Web 与 MCP App 双模运行）。
 
 ---
 
@@ -11,12 +11,13 @@
 
 | 位置 | 文件 / 目录 | 职责说明 |
 | :--- | :--- | :--- |
-| **仓库主体** | `codex_bridge.py` | 纯 Python 标准库 CLI（`start`/`resume`/`review`/`inspect`/`merge`/`cleanup`/`list`/`quota`），实现 `git worktree` 隔离、`session_id` 续缓存、`--max-rounds 6` 熔断、主仓洁净与测试门禁合并，支持环境变量覆盖默认路径与模型 |
+| **仓库主体** | `codex_bridge.py` | 纯 Python 标准库 CLI（`start`/`resume`/`review`/`inspect`/`merge`/`cleanup`/`list`/`quota`/`serve`/`web`），实现 `git worktree` 隔离、`session_id` 续缓存、`--max-rounds 6` 熔断、主仓洁净与测试门禁合并，支持环境变量覆盖默认路径与模型 |
 | | `quota_monitor.py` | 三池实时额度与忙闲采集引擎：Gemini & Claude（`agy usage --json`）、Codex Plus（优先 `codex app-server` JSON-RPC，降级 `~/.codex/sessions/**/*.jsonl` 尾部 `rate_limits`）；内置 45s **Stale-While-Revalidate** 异步缓存与双池并行采集 |
 | | `workspace_context_monitor.py` | 上下文体检与工作区只读采集：直读 `transcript.jsonl` 最新 `PLANNER_RESPONSE` 官方实测 token + `CHECKPOINT` 压缩计数（140K 警戒 / 180K 参考线，不按字数催压）；结合 `annotations/*.pbtxt` 的 `last_user_view_time` 纳秒落盘序与状态差分防乒乓，实现切会话自动跟随 |
+| | `web_server.py` | 标准库多线程 HTTP 服务，默认仅监听回环地址。校验 Host、Origin 与会话令牌，按请求向共用 HTML 注入传输模式和令牌。 |
 | | `mcp_app_server.py` | 纯标准库 UTF-8 无缓冲 MCP App stdio 服务端（6 线程并发 + stdout 写锁原子输出，启动后台预热额度），提供资源 `ui://antigravity-orbit/monitor.html` 与 5 个工具：`open_monitor`（`aux_pane` + `global`）、`get_snapshot`、`get_context_health`、`inspect_task`、`cleanup_task`（后 4 个为 `app-only`） |
 | | `web-src/` → `ui/monitor.html` | 官方 `@modelcontextprotocol/ext-apps` + `esbuild` 打包为唯一零外链单文件 HTML（兼容默认 CSP `default-src 'none'`）；前端 **0.5s 独立心跳**同步上下文体检与并发活跃星轨 + **15s** 全量同步额度/项目/任务，带 `contextSeq` 防慢快照回滚竞态 |
-| | `tests/` | `test_codex_bridge.py` + `test_quota_and_mcp.py`（含真实 MCP stdio 握手、同毫秒切会话防乒乓、并发星轨与 Claude 分流、SWR 过期防死锁、去本机化环境变量覆盖测试） |
+| | `tests/` | `test_codex_bridge.py` + `test_web_server.py` + `test_quota_and_mcp.py`（含真实 MCP stdio 握手、同毫秒切会话防乒乓、并发星轨与 Claude 分流、SWR 过期防死锁、去本机化环境变量覆盖测试） |
 | | `state/` | 运行期本地状态目录（已由 `.gitignore` 忽略） |
 | **插件模板** | `examples/antigravity-orbit-plugin/` | `plugin.json`、`mcp_config.example.json`、`assets/logo.svg` |
 
@@ -60,12 +61,17 @@ if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
 # 4. 命令行查看三池实时额度与 Codex 任务列表
 python codex_bridge.py quota
 python codex_bridge.py list
+
+# 5. 独立 Web 控制台（任选其一，默认 127.0.0.1:8765）
+python codex_bridge.py serve
+python web_server.py --no-open
 ```
 
 ---
 
 ## 四、当前状态与后续待办
 
+- [x] 独立 Web 服务、双模前端、浏览器主题切换、CLI 入口及 HTTP 安全边界测试
 - [x] 三池实时额度采集（Gemini / Codex Plus / Claude）与原生 Antigravity MCP App 侧边栏落地
 - [x] 上下文体检改用 `transcript.jsonl` 官方实测 `token` + 140K/180K 参考线 + 防二次压缩提醒
 - [x] 0.5s 轻量并发心跳 + 同毫秒切会话自动跟随 + Stale-While-Revalidate 异步缓存

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 # 默认路径与常量配置（支持通过环境变量覆盖）
+APP_VERSION = "0.2.0"
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATE_DIR = BASE_DIR / "state"
 DEFAULT_WORKTREE_ROOT = BASE_DIR.parent / "_worktrees"
@@ -1577,6 +1578,16 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def add_web_arguments(parser: argparse.ArgumentParser) -> None:
+    """桥接命令与独立入口共用的 Web 参数。"""
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--allow-remote", action="store_true", help="允许非回环访问，仅限可信网络")
+    parser.add_argument("--open", action=argparse.BooleanOptionalAction, default=True, help="自动打开浏览器")
+    parser.add_argument("--html", help="覆盖监工台 HTML 文件路径")
+    parser.add_argument("--quiet", action="store_true", help="隐藏启动提示")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """构建命令行解析器，支持将公共路径覆盖参数放在主命令或子命令后。"""
     common = argparse.ArgumentParser(add_help=False)
@@ -1680,6 +1691,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_quota = sub.add_parser("quota", parents=[common], help="采集三池（Gemini/Codex/Claude）真实额度、忙闲与路由建议")
     p_quota.add_argument("--force", action="store_true", help="跳过 45 秒缓存，强制实时查询 agy 最新额度")
 
+    p_serve = sub.add_parser("serve", aliases=["web"], parents=[common], help="启动独立 Web 控制台")
+    add_web_arguments(p_serve)
+
     return parser
 
 
@@ -1711,6 +1725,17 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_list(args)
         if args.cmd == "quota":
             return cmd_quota(args)
+        if args.cmd in {"serve", "web"}:
+            import web_server
+
+            try:
+                return web_server.run_server(
+                    host=args.host, port=args.port, state_dir=args.state_dir, html_path=args.html,
+                    open_browser=args.open, allow_remote=args.allow_remote, quiet=args.quiet,
+                )
+            except (ValueError, OSError) as exc:
+                print(f"Web 控制台启动失败：{exc}", file=sys.stderr)
+                return 1
         parser.print_help()
         return 1
     except (ValueError, FileNotFoundError, RuntimeError) as exc:

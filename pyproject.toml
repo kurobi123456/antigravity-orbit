@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "antigravity-orbit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Antigravity Orbit: zero-dependency cross-agent orchestration (Antigravity <-> Codex CLI) with git worktree isolation, Prompt Cache reuse, and a Tri-Pool quota & context monitor MCP App."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -37,6 +37,7 @@ Issues = "https://github.com/kurobi123456/antigravity-orbit/issues"
 
 [project.scripts]
 antigravity-orbit = "codex_bridge:main"
+antigravity-orbit-web = "web_server:main"
 antigravity-orbit-mcp = "mcp_app_server:serve_stdio"
 codex-bridge = "codex_bridge:main"
 tribody-monitor-mcp = "mcp_app_server:serve_stdio"
@@ -47,4 +48,5 @@ py-modules = [
     "quota_monitor",
     "workspace_context_monitor",
     "mcp_app_server",
+    "web_server",
 ]

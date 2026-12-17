@@ -1,9 +1,9 @@
 # Antigravity Orbit（反重力星盘）
 
 > **面向多模型 AI 编程工作流的零依赖跨池调度与实时监工面板**  
-> 将 **Antigravity (Gemini / Claude)** 与 **Codex CLI** 纳入同一套安全轨道：Git Worktree 物理隔离、Prompt Cache 续命、门禁验证合并，以及原生内嵌 Antigravity 侧边栏的 **三池实时额度与上下文体检 MCP App**。
+> 将 **Antigravity (Gemini / Claude)** 与 **Codex CLI** 纳入同一套安全轨道：Git Worktree 物理隔离、Prompt Cache 续命、门禁验证合并，以及支持 **Antigravity 侧边栏与独立本地 Web** 的三池额度与上下文监控。
 
-[![Version](https://img.shields.io/badge/version-v0.1.0-3b82f6.svg)](https://github.com/kurobi123456/antigravity-orbit/releases/tag/v0.1.0)
+[![Version](https://img.shields.io/badge/version-v0.2.0-3b82f6.svg)](https://github.com/kurobi123456/antigravity-orbit/releases/tag/v0.2.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-10b981.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-zero%20stdlib-f59e0b.svg)](#环境要求)
 [![MCP App](https://img.shields.io/badge/Antigravity-MCP%20App-8b5cf6.svg)](#安装-antigravity-mcp-app-插件)
@@ -19,7 +19,7 @@
 |---|---|
 | **双 Agent 抢写同一目录**，改完代码互相覆盖、Git 冲突一团糟 | **Git Worktree 物理隔离 + Merge Gate**：每个外部任务自动开辟独立 worktree 与 `codex/<task_id>` 分支；合并前强校验主仓洁净、跑通 `--verify-cmd`，冲突自动 `git merge --abort` 回滚保护现场。 |
 | **反复冷启丢 Prompt Cache**，同一任务多轮微调白烧数倍额度 | **Prompt Cache 续命引擎**：同任务通过 `resume` 绑定原始 `session_id`、锁定首轮 `model` 与 `--ignore-user-config`（`--slim`），实时统计 `cached_input_tokens` 命中率，并以 `--max-rounds` 熔断防上下文退化。 |
-| **额度黑盒 & 盲目切模型**，写到一半撞上限才发现某池告急 | **三池监工台（Tri-Pool Monitor）**：原生内嵌 Antigravity 侧边栏的 MCP App，实时采集 Gemini / Codex Plus / Claude 的 5h 与 7d 真实余量、活跃任务轨道，自动给出当前最优模型路由建议。 |
+| **额度黑盒 & 盲目切模型**，写到一半撞上限才发现某池告急 | **三池监工台（Tri-Pool Monitor）**：可在 Antigravity 侧边栏或本地浏览器中打开，实时采集 Gemini / Codex Plus / Claude 的 5h 与 7d 真实余量、活跃任务轨道，自动给出当前最优模型路由建议。 |
 | **上下文膨胀却不自知**，半途硬压失真或超窗降智 | **零侵入上下文体检（Context Health Inspector）**：直读 Antigravity 会话官方实测 `token` 与压缩计数，自动跟随焦点会话，按 140K / 180K 参考线给出里程碑新开会话提示。 |
 
 ---
@@ -40,6 +40,9 @@ flowchart LR
     CLI -->|"物理隔离分支 + 门禁验证"| WT
     WT <-->|"锁定前缀保 Prompt Cache"| CODEX
     AGY <-->|"stdio JSON-RPC"| MCP
+    CLI -->|"serve / web"| WEB["本地 HTTP 服务\n(web_server.py)"]
+    WEB --> BROWSER["独立浏览器控制台\n(ui/monitor.html)"]
+    WEB --> MON
     MCP --> UI
     MCP --> MON
     MON -.->|"仅读结构化统计"| CODEX
@@ -53,7 +56,7 @@ flowchart LR
 1. **零第三方运行时依赖**：核心 CLI、三池额度采集引擎、上下文体检与 MCP stdio 服务端全部基于 **Python 3.10+ 标准库**编写，克隆即跑，零环境冲突。
 2. **规划 → 施工同会话续缓存（`plan` → `code`）**：支持先以只读 `plan` 模式（默认高推理强度）梳理架构大纲，用户确认后直接用 `resume --mode code` 在同一 `session_id` 内无缝编码，吃满前缀缓存。
 3. **异构交叉代码审查（`review`）**：一行命令让外部模型只读审查未提交改动（`--uncommitted`）或对比基线分支（`--base main`），不同模型家族盲区互补。
-4. **原生 MCP App 侧边栏（严格 CSP 兼容）**：前端通过 `@modelcontextprotocol/ext-apps` + `esbuild` 打包为单个零外链文件 `ui/monitor.html`；服务端采用 6 线程并发 + Stale-While-Revalidate 异步缓存，0.5s 轻量上下文心跳永不阻塞面板交互。
+4. **MCP App 侧边栏 + 独立本地 Web 双模运行**：前端通过 `@modelcontextprotocol/ext-apps` + `esbuild` 打包为单个零外链文件 `ui/monitor.html`；MCP 使用 stdio，独立控制台使用本地 HTTP。两种模式共用采集逻辑，每 0.5 秒同步上下文和星轨，每 15 秒刷新全量快照。
 5. **严格的隐私与只读边界**：采集引擎**只读取结构化指标字段**（`rate_limits`、`input_tokens` / `cache_read_tokens`、`last_user_view_time`、非敏感元数据），**绝不读取或回传对话正文、摘要与任何账号凭据**。
 
 ---
@@ -157,6 +160,20 @@ python codex_bridge.py quota --force
 python codex_bridge.py list
 ```
 
+### 5. 独立运行本地 Web 控制台
+
+无需启动 Antigravity。以下命令任选一条，默认自动打开 `http://127.0.0.1:8765/`，按 Ctrl+C 停止服务。
+
+```shell
+python codex_bridge.py serve
+python web_server.py
+python codex_bridge.py web --port 8766 --no-open
+```
+
+安装 CLI 后也可使用 `antigravity-orbit-web`。用 `--state-dir` 指向已有任务目录，用 `--html` 指定支持双模的面板文件。顶栏显示「Web 独立模式」，可切换深浅色并在浏览器中保存偏好。
+
+默认仅监听回环地址。**谨慎使用 `--allow-remote`**，它会放宽 Host 与来源限制。任何能读取首页的人都能取得会话令牌并调用任务清理接口，请勿将端口暴露到公网。
+
 ---
 
 ## 安装 Antigravity MCP App 插件
@@ -178,7 +195,7 @@ python codex_bridge.py list
 
 | 环境变量 | 适用模块 | 说明 | 默认值 |
 |---|---|---|---|
-| `CODEX_BRIDGE_STATE_DIR` | `codex_bridge.py` / `mcp_app_server.py` | 任务状态（`tasks.json`）与输出留痕目录 | `<repo>/state` |
+| `CODEX_BRIDGE_STATE_DIR` | `codex_bridge.py` / `mcp_app_server.py` / `web_server.py` | 任务状态（`tasks.json`）与输出留痕目录 | `<repo>/state` |
 | `CODEX_BRIDGE_WORKTREE_ROOT` | `codex_bridge.py` | Git Worktree 统一隔离根目录 | `<repo>/../_worktrees` |
 | `CODEX_BRIDGE_TRIBODY_DIR` | `codex_bridge.py` | 可选外部遥测目录（`data/inbox` 不存在时静默跳过） | `<repo>/../TriBody-Agents` |
 | `CODEX_BRIDGE_MODEL` | `codex_bridge.py` | `start` / `review` 默认 Codex 模型名 | `gpt-6.3-astra` |
@@ -190,8 +207,8 @@ python codex_bridge.py list
 | `ORBIT_BRAIN_ROOT` | `workspace_context_monitor.py` | 会话日志 `brain/` 根目录（兼容 `TRIBODY_BRAIN_ROOT`） | `<ORBIT_GEMINI_ROOT>/antigravity/brain` |
 | `ORBIT_PROJECTS_ROOT` | `workspace_context_monitor.py` | 扫描活跃 Git 项目的上级目录（兼容 `TRIBODY_PROJECTS_ROOT`） | `<repo>/..` |
 | `ORBIT_REMOTE_DIR` | `workspace_context_monitor.py` | 可选远控状态目录（相对 `ORBIT_PROJECTS_ROOT` 或绝对路径）；未设置时不渲染 | 未启用 |
-| `ORBIT_MONITOR_HTML` | `mcp_app_server.py` | 覆盖前端单文件 HTML 产物路径（兼容 `TRIBODY_MONITOR_HTML`） | `<repo>/ui/monitor.html` |
-| `ORBIT_DISABLE_WARMUP` | `mcp_app_server.py` | 设为 `1` 时禁用启动后台额度预热（常用于测试，兼容 `TRIBODY_DISABLE_WARMUP`） | 未设置 |
+| `ORBIT_MONITOR_HTML` | `mcp_app_server.py` / `web_server.py` | 覆盖前端单文件 HTML 产物路径（兼容 `TRIBODY_MONITOR_HTML`） | `<repo>/ui/monitor.html` |
+| `ORBIT_DISABLE_WARMUP` | `mcp_app_server.py` / `web_server.py` | 设为 `1` 时禁用启动后台额度预热（常用于测试，MCP 另兼容 `TRIBODY_DISABLE_WARMUP`） | 未设置 |
 
 ---
 
@@ -202,9 +219,10 @@ antigravity-orbit/
 ├── codex_bridge.py                 # CLI 主入口（start/resume/review/inspect/merge/cleanup/list/quota）
 ├── quota_monitor.py                # 三池实时额度与忙闲采集引擎（SWR 异步缓存 + 并发采集）
 ├── workspace_context_monitor.py    # 工作区项目健康度、MCP 连接器与会话上下文体检
+├── web_server.py                   # 独立本地 HTTP 控制台与任务 API
 ├── mcp_app_server.py               # 纯标准库 MCP over stdio 服务端
 ├── ui/
-│   └── monitor.html                # 预编译单文件零外链 MCP App 面板（开箱即用）
+│   └── monitor.html                # 预编译单文件零外链双模面板（开箱即用）
 ├── web-src/                        # 前端源码（@modelcontextprotocol/ext-apps + esbuild）
 ├── examples/
 │   └── antigravity-orbit-plugin/   # Antigravity 插件配置模板（plugin.json / mcp_config / logo）
@@ -220,7 +238,7 @@ antigravity-orbit/
 
 ## 前端开发与运行测试
 
-### 重新构建 MCP App 前端面板（可选）
+### 重新构建双模前端面板（可选）
 
 仓库已包含预编译好的 `ui/monitor.html`，普通用户无需安装 Node.js。如需修改 `web-src/src/*`：
 
