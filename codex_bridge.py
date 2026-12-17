@@ -61,9 +61,10 @@ def resolve_default_model() -> str:
 
 
 def resolve_codex_bin() -> str:
-    """解析 codex 可执行文件（优先 CODEX_BRIDGE_CODEX_BIN / TRIBODY_CODEX_BIN，默认 'codex'）。"""
+    """解析 codex 可执行文件（优先 CODEX_BRIDGE_CODEX_BIN / ORBIT_CODEX_BIN / TRIBODY_CODEX_BIN，默认 'codex'）。"""
     return (
         os.getenv("CODEX_BRIDGE_CODEX_BIN", "").strip()
+        or os.getenv("ORBIT_CODEX_BIN", "").strip()
         or os.getenv("TRIBODY_CODEX_BIN", "").strip()
         or "codex"
     )

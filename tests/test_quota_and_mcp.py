@@ -793,6 +793,87 @@ class QuotaMonitorUnitTests(unittest.TestCase):
             self.assertFalse(by_id["idle-plan"]["has_usage"])
             self.assertEqual(by_id["idle-plan"]["last_modified_at"], "2026-12-16T08:00:00Z")
 
+    def test_concurrent_antigravity_projects_claude_routing_and_heartbeat_activity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "state"
+            state_dir.mkdir()
+            gemini_home = root / ".gemini"
+            agy_dir = gemini_home / "antigravity"
+            agy_dir.mkdir(parents=True)
+            db_path = agy_dir / "conversation_summaries.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute(
+                """CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    workspace_uris TEXT,
+                    project_id TEXT,
+                    parent_conversation_id TEXT,
+                    agent_name TEXT,
+                    status TEXT,
+                    not_fully_idle INTEGER,
+                    killed INTEGER,
+                    last_modified_time TEXT
+                )"""
+            )
+            now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00:00")
+            old_db_str = "2026-12-17 00:00:00+00:00"
+            # 1) Gemini 并发项目 A（DB 时间较旧，但 transcript 刚写入，不应被 5 分钟窗口误杀）
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("conv-proj-a", "项目 A 开发", '["file:///workspace/proj-a"]', "pa", "", "", "CASCADE_RUN_STATUS_RUNNING", 1, 0, old_db_str),
+            )
+            # 2) Gemini 并发项目 B（主会话等待子代理，not_fully_idle=1）
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("conv-proj-b", "项目 B 联调", '["file:///workspace/proj-b"]', "pb", "", "", "CASCADE_RUN_STATUS_IDLE", 1, 0, now_str),
+            )
+            # 3) 项目 B 下的无标题子代理（应使用 agent_name 拼接显示名）
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("conv-sub-b", "", '["file:///workspace/proj-b"]', "pb", "conv-proj-b", "browser", "CASCADE_RUN_STATUS_RUNNING", 1, 0, now_str),
+            )
+            # 4) Claude 模型会话（应分流到 claude 轨道并点亮 advisor_running）
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("conv-claude-c", "视觉审美走查", '["file:///workspace/proj-c"]', "pc", "", "", "CASCADE_RUN_STATUS_RUNNING", 1, 0, now_str),
+            )
+            conn.commit()
+            conn.close()
+
+            brain = agy_dir / "brain"
+            _write_codex_session_jsonl(
+                brain / "conv-proj-a" / ".system_generated/logs/transcript.jsonl",
+                [{"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-high", "input_tokens": 1000}],
+            )
+            _write_codex_session_jsonl(
+                brain / "conv-claude-c" / ".system_generated/logs/transcript.jsonl",
+                [{"type": "PLANNER_RESPONSE", "model": "claude-sonnet-4-6", "input_tokens": 800}],
+            )
+
+            svc = quota_monitor.QuotaMonitorService(
+                state_dir,
+                gemini_home=gemini_home,
+                codex_sessions_dir=root / "no-codex",
+            )
+            hb = svc.get_context_health()
+            self.assertTrue(hb["ok"])
+            self.assertIn("activity", hb)
+            act = hb["activity"]
+            self.assertTrue(act["hub_running"])
+            self.assertTrue(act["advisor_running"])
+            self.assertEqual(act["antigravity_active_count"], 4)
+            gemini_names = [t["name"] for t in act["orbit_tasks"]["gemini"]]
+            self.assertEqual(len(gemini_names), 3)
+            self.assertIn("项目 A 开发", gemini_names)
+            self.assertIn("项目 B 联调", gemini_names)
+            self.assertIn("proj-b · browser", gemini_names)
+            claude_tasks = act["orbit_tasks"]["claude"]
+            self.assertEqual(len(claude_tasks), 1)
+            self.assertEqual(claude_tasks[0]["name"], "视觉审美走查")
+            self.assertEqual(claude_tasks[0]["pool"], "claude")
+
     def test_dehosted_defaults_and_env_overrides(self) -> None:
         if os.name == "nt":
             expected_base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
@@ -912,10 +993,10 @@ class McpStdioIntegrationTests(unittest.TestCase):
             env["PYTHONUTF8"] = "1"
             env["PYTHONIOENCODING"] = "utf-8"
             env["CODEX_BRIDGE_STATE_DIR"] = str(state_dir)
-            env["TRIBODY_PROJECTS_ROOT"] = str(state_dir / "missing")
-            env["TRIBODY_BRAIN_ROOT"] = str(state_dir / "brain")
-            env["TRIBODY_GEMINI_ROOT"] = str(state_dir / "gemini")
-            env["TRIBODY_DISABLE_WARMUP"] = "1"
+            env["ORBIT_PROJECTS_ROOT"] = str(state_dir / "missing")
+            env["ORBIT_BRAIN_ROOT"] = str(state_dir / "brain")
+            env["ORBIT_GEMINI_ROOT"] = str(state_dir / "gemini")
+            env["ORBIT_DISABLE_WARMUP"] = "1"
             config = state_dir / "gemini/antigravity/mcp_config.json"
             config.parent.mkdir(parents=True)
             config.write_text('{"mcpServers":{"demo":{"env":{"TOKEN":"PRIVATE_FIXTURE"}}}}')
@@ -945,7 +1026,7 @@ class McpStdioIntegrationTests(unittest.TestCase):
                 self.assertEqual(init_resp["result"]["protocolVersion"], "2025-03-26")
                 self.assertIn("tools", init_resp["result"]["capabilities"])
                 self.assertIn("resources", init_resp["result"]["capabilities"])
-                self.assertEqual(init_resp["result"]["serverInfo"]["name"], "tribody-monitor")
+                self.assertEqual(init_resp["result"]["serverInfo"]["name"], "antigravity-orbit")
 
                 # 2. notifications/initialized (无 id，必须静默忽略)
                 assert proc.stdin is not None
@@ -967,7 +1048,7 @@ class McpStdioIntegrationTests(unittest.TestCase):
                     {"open_monitor", "get_snapshot", "get_context_health", "inspect_task", "cleanup_task"},
                 )
                 open_meta = tools["open_monitor"]["_meta"]
-                self.assertEqual(open_meta["ui"]["resourceUri"], "ui://codex-bridge/monitor.html")
+                self.assertEqual(open_meta["ui"]["resourceUri"], "ui://antigravity-orbit/monitor.html")
                 entrypoints = open_meta["com.google.antigravity/ui"]["entrypoints"]
                 self.assertEqual(
                     entrypoints,
@@ -983,14 +1064,14 @@ class McpStdioIntegrationTests(unittest.TestCase):
                 res_list = self._rpc(proc, {"jsonrpc": "2.0", "id": 4, "method": "resources/list"})
                 resources = res_list["result"]["resources"]
                 self.assertEqual(len(resources), 1)
-                self.assertEqual(resources[0]["uri"], "ui://codex-bridge/monitor.html")
+                self.assertEqual(resources[0]["uri"], "ui://antigravity-orbit/monitor.html")
                 self.assertEqual(resources[0]["mimeType"], "text/html;profile=mcp-app")
                 self.assertEqual(resources[0]["_meta"]["ui"]["prefersBorder"], False)
 
                 # 6. resources/read
                 res_read = self._rpc(
                     proc,
-                    {"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "ui://codex-bridge/monitor.html"}},
+                    {"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "ui://antigravity-orbit/monitor.html"}},
                 )
                 content0 = res_read["result"]["contents"][0]
                 self.assertEqual(content0["mimeType"], "text/html;profile=mcp-app")
@@ -1050,6 +1131,8 @@ class McpStdioIntegrationTests(unittest.TestCase):
                 )
                 self.assertTrue(ctx_resp["result"]["structuredContent"]["ok"])
                 self.assertIn("context_health", ctx_resp["result"]["structuredContent"])
+                self.assertIn("activity", ctx_resp["result"]["structuredContent"])
+                self.assertIn("orbit_tasks", ctx_resp["result"]["structuredContent"]["activity"])
 
                 # 9. tools/call inspect_task
                 inspect_call = self._rpc(

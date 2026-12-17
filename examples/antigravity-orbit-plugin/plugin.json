@@ -1,7 +1,10 @@
 {
-  "name": "tribody-monitor",
+  "name": "antigravity-orbit",
   "displayName": "Antigravity Orbit · 三池监工台",
-  "description": "原生内嵌 Antigravity 侧边栏的三池实时额度（Gemini / Codex Plus / Claude）、上下文体检与隔离任务监工面板。",
+  "description": "原生内嵌 Antigravity 侧边栏的三池实时额度（Gemini / Codex Plus / Claude）、并发星轨、上下文体检与隔离任务监工面板。",
+  "version": "0.1.0",
+  "homepage": "https://github.com/kurobi123456/antigravity-orbit",
+  "repository": "https://github.com/kurobi123456/antigravity-orbit",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "打开 Antigravity Orbit 三池监工台查看 Gemini、Codex Plus 和 Claude 实时额度",

@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: '三池监工台', version: '1.0.0' }, {});
+const app = new App({ name: 'Antigravity Orbit · 三池监工台', version: '0.1.0' }, {});
 
 const state = {
   snapshot: null,
@@ -557,6 +557,7 @@ function renderSnapshot(snapshot) {
 
 let contextPolling = false;
 let lastContextSig = '';
+let lastActivitySig = '';
 let contextReqSeq = 0;
 let appliedContextSeq = 0;
 
@@ -575,6 +576,27 @@ function buildContextSignature(health) {
   });
 }
 
+function buildActivitySignature(activity) {
+  if (!activity || typeof activity !== 'object') return '';
+  const ot = activity.orbit_tasks || {};
+  const pack = (arr) =>
+    Array.isArray(arr)
+      ? arr.map((t) => [t?.id || '', t?.name || '', t?.rounds ?? 0, t?.updated_at || ''])
+      : [];
+  const transfers = Array.isArray(activity.transfers)
+    ? activity.transfers.map((tr) => [tr?.from || '', tr?.to || '', tr?.count ?? 0, tr?.label || ''])
+    : [];
+  return JSON.stringify({
+    hub: Boolean(activity.hub_running),
+    exec: Boolean(activity.executor_running),
+    adv: Boolean(activity.advisor_running),
+    g: pack(ot.gemini),
+    x: pack(ot.codex),
+    c: pack(ot.claude),
+    tr: transfers,
+  });
+}
+
 async function refreshContextHealth() {
   if (contextPolling) return;
   if (document.activeElement && document.activeElement.id === 'wi-session-select') return;
@@ -586,19 +608,36 @@ async function refreshContextHealth() {
       arguments: {},
     });
     const health = res?.structuredContent?.context_health;
-    if (health && reqSeq >= appliedContextSeq) {
+    const activity = res?.structuredContent?.activity;
+    if ((health || activity) && reqSeq >= appliedContextSeq) {
       appliedContextSeq = reqSeq;
       if (!state.snapshot) {
-        state.snapshot = { workspace_context: { context_health: health, environment: {}, connectors: { items: [] } } };
-      } else if (!state.snapshot.workspace_context) {
-        state.snapshot.workspace_context = { context_health: health, environment: {}, connectors: { items: [] } };
-      } else {
-        state.snapshot.workspace_context.context_health = health;
+        state.snapshot = {
+          workspace_context: { context_health: health || {}, environment: {}, connectors: { items: [] } },
+        };
       }
-      const sig = buildContextSignature(health);
-      if (sig !== lastContextSig) {
-        lastContextSig = sig;
-        renderInspector(state.snapshot.workspace_context);
+      if (health) {
+        if (!state.snapshot.workspace_context) {
+          state.snapshot.workspace_context = { context_health: health, environment: {}, connectors: { items: [] } };
+        } else {
+          state.snapshot.workspace_context.context_health = health;
+        }
+        const sig = buildContextSignature(health);
+        if (sig !== lastContextSig) {
+          lastContextSig = sig;
+          renderInspector(state.snapshot.workspace_context);
+        }
+      }
+      if (activity && typeof activity === 'object') {
+        state.snapshot.activity = activity;
+        const actSig = buildActivitySignature(activity);
+        if (actSig !== lastActivitySig) {
+          lastActivitySig = actSig;
+          renderLegend(state.snapshot);
+          if (state.snapshot.pools) {
+            renderPools(state.snapshot);
+          }
+        }
       }
     }
   } catch {
@@ -621,12 +660,18 @@ async function refreshSnapshot(forceQuotaRefresh = false) {
     });
     if (res && res.structuredContent) {
       const incoming = res.structuredContent;
-      // 防止慢回来的全量快照覆盖期间已被 0.5s 心跳更新过的更新会话上下文
-      if (reqSeq < appliedContextSeq && state.snapshot?.workspace_context?.context_health && incoming.workspace_context) {
-        incoming.workspace_context.context_health = state.snapshot.workspace_context.context_health;
+      // 防止慢回来的全量快照覆盖期间已被 0.5s 心跳更新过的会话上下文与星轨活跃任务
+      if (reqSeq < appliedContextSeq) {
+        if (state.snapshot?.workspace_context?.context_health && incoming.workspace_context) {
+          incoming.workspace_context.context_health = state.snapshot.workspace_context.context_health;
+        }
+        if (state.snapshot?.activity) {
+          incoming.activity = state.snapshot.activity;
+        }
       } else {
         appliedContextSeq = reqSeq;
         lastContextSig = buildContextSignature(incoming?.workspace_context?.context_health);
+        lastActivitySig = buildActivitySignature(incoming?.activity);
       }
       renderSnapshot(incoming);
     }
@@ -858,36 +903,45 @@ function startOrbitCanvas() {
     tooltip.style.transform = showBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)';
   };
 
-  const syncTaskNodes = (orbitTasksByPool) => {
+  const TWO_PI = Math.PI * 2;
+  const normalizeAngle = (rad) => ((rad % TWO_PI) + TWO_PI) % TWO_PI;
+
+  const hashTaskId = (str) => {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  };
+
+  const pickLargestGapAngle = (occupiedAngles, fallbackAngle) => {
+    if (!occupiedAngles.length) return normalizeAngle(fallbackAngle);
+    const sorted = occupiedAngles.map(normalizeAngle).sort((a, b) => a - b);
+    let bestGap = -1;
+    let bestMid = fallbackAngle;
+    for (let i = 0; i < sorted.length; i += 1) {
+      const cur = sorted[i];
+      const next = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + TWO_PI;
+      const gap = next - cur;
+      if (gap > bestGap) {
+        bestGap = gap;
+        bestMid = cur + gap * 0.5;
+      }
+    }
+    return normalizeAngle(bestMid);
+  };
+
+  const syncTaskNodes = (orbitTasksByPool, planetAngleByKey) => {
     const aliveIds = new Set();
     ORBIT_DEFS.forEach((orb) => {
       const list = orbitTasksByPool[orb.key] || [];
-      const total = list.length;
       list.forEach((task, idx) => {
         const id = String(task.id || `${orb.key}:${idx}`);
         aliveIds.add(id);
-        const existing = taskNodes.get(id);
-        if (existing) {
-          existing.task = task;
-          existing.poolKey = orb.key;
-          existing.color = orb.color;
-        } else {
-          // 均匀错开初始相位，避免新任务小点叠在一起
-          const initialAngle = orb.phase + 1.15 + (Math.PI * 2 * idx) / Math.max(total, 1);
-          const speedJitter = 0.92 + ((idx % 3) * 0.12);
-          taskNodes.set(id, {
-            id,
-            poolKey: orb.key,
-            task,
-            angle: initialAngle,
-            speed: orb.speed * 1.45 * speedJitter,
-            wx: 0,
-            wy: 0,
-            color: orb.color,
-          });
-        }
       });
     });
+    // 先清理已结束任务，避免旧节点占用新任务的相位空档
     for (const id of Array.from(taskNodes.keys())) {
       if (!aliveIds.has(id)) {
         taskNodes.delete(id);
@@ -896,6 +950,47 @@ function startOrbitCanvas() {
         }
       }
     }
+
+    ORBIT_DEFS.forEach((orb) => {
+      const list = orbitTasksByPool[orb.key] || [];
+      const occupied = [];
+      if (Number.isFinite(planetAngleByKey[orb.key])) {
+        occupied.push(planetAngleByKey[orb.key]);
+      }
+      taskNodes.forEach((existingNode) => {
+        if (existingNode.poolKey === orb.key) {
+          occupied.push(existingNode.angle);
+        }
+      });
+
+      list.forEach((task, idx) => {
+        const id = String(task.id || `${orb.key}:${idx}`);
+        const existing = taskNodes.get(id);
+        if (existing) {
+          existing.task = task;
+          existing.poolKey = orb.key;
+          existing.color = orb.color;
+        } else {
+          // 落入当前轨道最大角间隙中点，确保先后并发加入的多颗小星星绝不重叠
+          const h = hashTaskId(id);
+          const initialAngle = pickLargestGapAngle(occupied, orb.phase + 1.15);
+          occupied.push(initialAngle);
+          const speedJitter = 0.88 + (h % 9) * 0.032;
+          const radialOffset = (((h >>> 4) % 5) - 2) * 1.6;
+          taskNodes.set(id, {
+            id,
+            poolKey: orb.key,
+            task,
+            angle: initialAngle,
+            speed: orb.speed * 1.45 * speedJitter,
+            radialOffset,
+            wx: 0,
+            wy: 0,
+            color: orb.color,
+          });
+        }
+      });
+    });
   };
 
   const pointOnQuad = (ax, ay, cpx, cpy, bx, by, u) => {
@@ -930,8 +1025,6 @@ function startOrbitCanvas() {
     const orbitTasksByPool = getOrbitTasksByPool(state.snapshot);
     const transfers = getActiveTransfers(state.snapshot);
 
-    syncTaskNodes(orbitTasksByPool);
-
     // 中心引力微光核
     const coreGrad = ctx.createRadialGradient(cx, cy, 1, cx, cy, 24);
     coreGrad.addColorStop(0, isLight ? 'rgba(59,130,246,0.28)' : 'rgba(148,163,184,0.35)');
@@ -948,6 +1041,7 @@ function startOrbitCanvas() {
 
     const planetByKey = {};
     const orbitGeomByKey = {};
+    const planetAngleByKey = {};
 
     // 1. 绘制三条轨道并计算三颗星球实时坐标
     ORBIT_DEFS.forEach((orb, idx) => {
@@ -972,6 +1066,7 @@ function startOrbitCanvas() {
       ctx.restore();
 
       const angle = t * (active ? orb.speed * 1.15 : orb.speed * 0.5) + orb.phase;
+      planetAngleByKey[orb.key] = angle;
       const lx = Math.cos(angle) * rx;
       const ly = Math.sin(angle) * ry;
       const cosT = Math.cos(orb.tilt);
@@ -980,6 +1075,8 @@ function startOrbitCanvas() {
       const wy = cy + lx * sinT + ly * cosT;
       planetByKey[orb.key] = { orb, wx, wy, active };
     });
+
+    syncTaskNodes(orbitTasksByPool, planetAngleByKey);
 
     // 2. 更新每颗真实任务小点位置（被悬停的那个小点单独暂停移动，其余照常公转）
     const activeNodes = [];
@@ -990,8 +1087,9 @@ function startOrbitCanvas() {
       if (!isPaused) {
         node.angle += node.speed * dt;
       }
-      const lx = Math.cos(node.angle) * geom.rx;
-      const ly = Math.sin(node.angle) * geom.ry;
+      const rOff = Number(node.radialOffset || 0);
+      const lx = Math.cos(node.angle) * (geom.rx + rOff);
+      const ly = Math.sin(node.angle) * (geom.ry + rOff * 0.65);
       const cosT = Math.cos(geom.orb.tilt);
       const sinT = Math.sin(geom.orb.tilt);
       node.wx = cx + lx * cosT - ly * sinT;

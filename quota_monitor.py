@@ -22,6 +22,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -53,8 +54,12 @@ DEFAULT_AGY_CACHE_TTL = 45.0
 DEFAULT_CODEX_CACHE_TTL = 45.0
 MAX_CODEX_SESSION_FILES = 25
 MAX_CODEX_TAIL_BYTES = 512 * 1024
-ANTIGRAVITY_ACTIVE_WINDOW_SEC = 300.0
-CODEX_ACTIVE_WINDOW_SEC = 90.0
+ANTIGRAVITY_ACTIVE_WINDOW_SEC = 1800.0
+CODEX_ACTIVE_WINDOW_SEC = 180.0
+_TRANSCRIPT_MODEL_TAIL_BYTES = 128 * 1024
+
+_CODEX_ACTIVE_SCAN_LOCK = threading.Lock()
+_CODEX_ACTIVE_SCAN_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 _FRACTIONAL_SEC_RE = re.compile(r"(\.\d{6})\d+")
 
@@ -147,11 +152,11 @@ def _empty_pool(source: str, error: str | None = None) -> dict[str, Any]:
 
 
 def _resolve_agy_bin(agy_bin: str | Path | None = None) -> str | None:
-    """按优先级定位 agy 可执行文件：参数 -> TRIBODY_AGY_BIN -> PATH -> 默认安装路径。"""
+    """按优先级定位 agy 可执行文件：参数 -> ORBIT_AGY_BIN / TRIBODY_AGY_BIN -> PATH -> 默认安装路径。"""
     candidates: list[str] = []
     if agy_bin is not None and str(agy_bin).strip():
         candidates.append(str(agy_bin).strip())
-    env_bin = os.environ.get("TRIBODY_AGY_BIN", "").strip()
+    env_bin = os.environ.get("ORBIT_AGY_BIN", "").strip() or os.environ.get("TRIBODY_AGY_BIN", "").strip()
     if env_bin:
         candidates.append(env_bin)
     which_bin = shutil.which("agy")
@@ -324,11 +329,11 @@ def _default_codex_sessions_dir() -> Path:
 
 
 def _resolve_codex_bin(codex_bin: str | Path | None = None) -> str | None:
-    """按优先级定位 codex 可执行文件：参数 -> TRIBODY_CODEX_BIN -> PATH -> 默认安装路径。"""
+    """按优先级定位 codex 可执行文件：参数 -> ORBIT_CODEX_BIN / TRIBODY_CODEX_BIN -> PATH -> 默认安装路径。"""
     candidates: list[str] = []
     if codex_bin is not None and str(codex_bin).strip():
         candidates.append(str(codex_bin).strip())
-    env_bin = os.environ.get("TRIBODY_CODEX_BIN", "").strip()
+    env_bin = os.environ.get("ORBIT_CODEX_BIN", "").strip() or os.environ.get("TRIBODY_CODEX_BIN", "").strip()
     if env_bin:
         candidates.append(env_bin)
     which_bin = shutil.which("codex")
@@ -539,7 +544,7 @@ def collect_codex_quota_live(
                 "id": 1,
                 "method": "initialize",
                 "params": {
-                    "clientInfo": {"name": "tribody-monitor", "version": "1.0.0"},
+                    "clientInfo": {"name": "antigravity-orbit", "version": "0.1.0"},
                     "capabilities": {"experimentalApi": True},
                 },
             }
@@ -733,14 +738,60 @@ def _extract_workspace_label(workspace_uris: Any, project_id: Any = None) -> str
     return "日常会话"
 
 
-def _collect_antigravity_active_tasks_in_db(db_path: Path, now_ts: float) -> list[dict[str, Any]]:
+@lru_cache(maxsize=128)
+def _detect_session_pool_from_transcript(path_str: str, mtime_ns: int, size: int) -> str:
+    """只读提取 transcript.jsonl 尾部最新模型名以区分 gemini / claude 池（绝不返回正文）。"""
+    del mtime_ns, size
+    path = Path(path_str)
+    try:
+        for line in _iter_lines_reversed(path, max_bytes=_TRANSCRIPT_MODEL_TAIL_BYTES):
+            if '"model"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            model = obj.get("model")
+            if isinstance(model, str) and model.strip():
+                return "claude" if "claude" in model.lower() else "gemini"
+    except OSError:
+        pass
+    return "gemini"
+
+
+def _resolve_antigravity_session_runtime(
+    gemini_home: Path,
+    cid: str,
+) -> tuple[str, float]:
+    """根据 brain/<cid> 的 transcript.jsonl 返回 (pool, transcript_mtime)。"""
+    if not cid:
+        return "gemini", 0.0
+    transcript = gemini_home / "antigravity" / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
+    try:
+        if not transcript.is_file():
+            return "gemini", 0.0
+        st = transcript.stat()
+    except OSError:
+        return "gemini", 0.0
+    pool = _detect_session_pool_from_transcript(str(transcript), st.st_mtime_ns, st.st_size)
+    return pool, st.st_mtime
+
+
+def _collect_antigravity_active_tasks_in_db(
+    db_path: Path,
+    now_ts: float,
+    *,
+    gemini_home: Path | None = None,
+) -> list[dict[str, Any]]:
     """只读查询单个 conversation_summaries.db 中近期运行中的会话元数据（绝不读取正文/摘要）。"""
     if not db_path.is_file():
         return []
     uri = f"file:{db_path.as_posix()}?mode=ro"
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(uri, uri=True, timeout=0.1)
+        conn = sqlite3.connect(uri, uri=True, timeout=0.5)
         cols = {
             str(row[1]).lower()
             for row in conn.execute("PRAGMA table_info(conversation_summaries)").fetchall()
@@ -755,35 +806,52 @@ def _collect_antigravity_active_tasks_in_db(db_path: Path, now_ts: float) -> lis
             "workspace_uris" if "workspace_uris" in cols else "'' AS workspace_uris",
             "project_id" if "project_id" in cols else "'' AS project_id",
             "parent_conversation_id" if "parent_conversation_id" in cols else "'' AS parent_conversation_id",
+            "agent_name" if "agent_name" in cols else "'' AS agent_name",
             "last_modified_time",
         ]
+        where_active = (
+            "(status = 'CASCADE_RUN_STATUS_RUNNING' OR not_fully_idle != 0) AND killed = 0"
+            if "not_fully_idle" in cols
+            else "status = 'CASCADE_RUN_STATUS_RUNNING' AND killed = 0"
+        )
         rows = conn.execute(
-            f"SELECT {', '.join(select_fields)} FROM conversation_summaries "
-            "WHERE status = 'CASCADE_RUN_STATUS_RUNNING' AND killed = 0"
+            f"SELECT {', '.join(select_fields)} FROM conversation_summaries WHERE {where_active}"
         ).fetchall()
 
+        g_home = gemini_home or db_path.parent.parent
         items: list[dict[str, Any]] = []
         for idx, row in enumerate(rows, start=1):
-            cid, title, ws_uris, project_id, parent_cid, raw_ts = row
+            cid, title, ws_uris, project_id, parent_cid, agent_name, raw_ts = row
             dt = _parse_datetime_utc(raw_ts)
-            if dt is None or (now_ts - dt.timestamp()) > ANTIGRAVITY_ACTIVE_WINDOW_SEC:
-                continue
             cid_str = str(cid or "").strip()
+            pool_key, transcript_mtime = _resolve_antigravity_session_runtime(g_home, cid_str)
+            db_ts = dt.timestamp() if dt is not None else 0.0
+            fresh_ts = max(db_ts, transcript_mtime)
+            if fresh_ts <= 0.0 or (now_ts - fresh_ts) > ANTIGRAVITY_ACTIVE_WINDOW_SEC:
+                continue
             title_str = str(title or "").strip()
             parent_str = str(parent_cid or "").strip()
+            agent_str = str(agent_name or "").strip()
             ws_label = _extract_workspace_label(ws_uris, project_id)
             short_id = cid_str[:8] if cid_str else f"run-{idx}"
-            display_name = title_str or (f"{ws_label} · {short_id}" if ws_label != "日常会话" else f"Antigravity 会话 {short_id}")
+            if title_str:
+                display_name = title_str
+            elif parent_str and agent_str:
+                display_name = f"{ws_label} · {agent_str}" if ws_label != "日常会话" else f"子代理 · {agent_str}"
+            elif ws_label != "日常会话":
+                display_name = f"{ws_label} · {short_id}"
+            else:
+                display_name = f"Antigravity 会话 {short_id}"
             items.append(
                 {
                     "id": f"agy:{cid_str or f'{db_path.parent.name}-{idx}'}",
                     "name": display_name,
-                    "pool": "gemini",
+                    "pool": pool_key,
                     "source": "antigravity",
                     "kind": "subagent" if parent_str else "session",
                     "workspace": ws_label,
-                    "updated_at": dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "_sort_ts": dt.timestamp(),
+                    "updated_at": _to_utc_iso(fresh_ts) or (dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else ""),
+                    "_sort_ts": fresh_ts,
                 }
             )
         return items
@@ -852,17 +920,39 @@ def _load_bridge_tasks_safe(state_dir: Path) -> dict[str, Any]:
         return {}
 
 
+def _collect_recent_codex_session_files_cached(
+    sessions_dir: Path,
+    now_ts: float,
+    cache_ttl: float = 0.0,
+) -> list[dict[str, Any]]:
+    """支持短 TTL 缓存的 Codex 活跃会话扫描，避免 0.5s 高频心跳重复遍历目录。"""
+    if cache_ttl <= 0.0:
+        return _collect_recent_codex_session_files(sessions_dir, now_ts)
+    key = str(sessions_dir)
+    mono = time.monotonic()
+    with _CODEX_ACTIVE_SCAN_LOCK:
+        cached = _CODEX_ACTIVE_SCAN_CACHE.get(key)
+        if cached is not None and (mono - cached[0]) < cache_ttl:
+            return [dict(item) for item in cached[1]]
+    fresh = _collect_recent_codex_session_files(sessions_dir, now_ts)
+    with _CODEX_ACTIVE_SCAN_LOCK:
+        _CODEX_ACTIVE_SCAN_CACHE[key] = (mono, [dict(item) for item in fresh])
+    return fresh
+
+
 def collect_live_activity(
     state_dir: str | Path,
     gemini_home: str | Path | None = None,
     codex_sessions_dir: str | Path | None = None,
+    *,
+    codex_scan_cache_ttl: float = 0.0,
 ) -> dict[str, Any]:
     """采集三池实时活跃忙闲状态、各星球在跑任务点列表及跨池传输状态。"""
     now_ts = time.time()
     if gemini_home is not None:
         g_home = Path(gemini_home).expanduser()
     else:
-        env_gemini = os.getenv("TRIBODY_GEMINI_ROOT", "").strip()
+        env_gemini = os.getenv("ORBIT_GEMINI_ROOT", "").strip() or os.getenv("TRIBODY_GEMINI_ROOT", "").strip()
         g_home = Path(env_gemini).expanduser() if env_gemini else Path.home() / ".gemini"
     c_dir = (
         Path(codex_sessions_dir).expanduser()
@@ -875,18 +965,24 @@ def collect_live_activity(
         g_home / "antigravity" / "conversation_summaries.db",
         g_home / "antigravity-cli" / "conversation_summaries.db",
     ]
-    gemini_tasks_raw: list[dict[str, Any]] = []
+    agy_tasks_raw: list[dict[str, Any]] = []
     seen_agy_ids: set[str] = set()
     for db in agy_dbs:
-        for item in _collect_antigravity_active_tasks_in_db(db, now_ts):
+        for item in _collect_antigravity_active_tasks_in_db(db, now_ts, gemini_home=g_home):
             if item["id"] in seen_agy_ids:
                 continue
             seen_agy_ids.add(item["id"])
-            gemini_tasks_raw.append(item)
-    gemini_tasks_raw.sort(key=lambda x: float(x.get("_sort_ts") or 0.0), reverse=True)
-    antigravity_active_count = len(gemini_tasks_raw)
+            agy_tasks_raw.append(item)
+    agy_tasks_raw.sort(key=lambda x: float(x.get("_sort_ts") or 0.0), reverse=True)
+    gemini_tasks_raw = [item for item in agy_tasks_raw if item.get("pool") != "claude"]
+    claude_tasks_raw = [item for item in agy_tasks_raw if item.get("pool") == "claude"]
+    antigravity_active_count = len(agy_tasks_raw)
 
-    recent_codex_files = _collect_recent_codex_session_files(c_dir, now_ts)
+    recent_codex_files = _collect_recent_codex_session_files_cached(
+        c_dir,
+        now_ts,
+        cache_ttl=codex_scan_cache_ttl,
+    )
     codex_sessions_active = len(recent_codex_files)
 
     tasks = _load_bridge_tasks_safe(st_dir)
@@ -939,7 +1035,7 @@ def collect_live_activity(
 
     gemini_orbit_tasks = _strip_internal(gemini_tasks_raw)
     codex_orbit_tasks = _strip_internal(codex_tasks_combined)
-    claude_orbit_tasks: list[dict[str, Any]] = []
+    claude_orbit_tasks = _strip_internal(claude_tasks_raw)
 
     transfers: list[dict[str, Any]] = []
     if bridge_active > 0:
@@ -968,9 +1064,9 @@ def collect_live_activity(
         )
 
     return {
-        "hub_running": antigravity_active_count > 0,
+        "hub_running": len(gemini_orbit_tasks) > 0,
         "executor_running": codex_active_count > 0,
-        "advisor_running": False,
+        "advisor_running": len(claude_orbit_tasks) > 0,
         "antigravity_active_count": antigravity_active_count,
         "codex_active_count": codex_active_count,
         "codex_sessions_active_count": codex_sessions_active,
@@ -1309,11 +1405,17 @@ class QuotaMonitorService:
         return fresh
 
     def get_context_health(self) -> dict[str, Any]:
-        """获取超轻量实时上下文体检快照（毫秒级，用于前端自动跟随当前会话与实时 token）。"""
+        """获取超轻量实时上下文体检与活跃星轨任务快照（毫秒级，用于前端 0.5s 自动跟随与星轨同步）。"""
         return {
             "ok": True,
             "collected_at": _utc_now_iso(),
             "context_health": collect_context_health(gemini_root=self.gemini_home),
+            "activity": collect_live_activity(
+                self.state_dir,
+                gemini_home=self.gemini_home,
+                codex_sessions_dir=self.codex_sessions_dir,
+                codex_scan_cache_ttl=2.0,
+            ),
         }
 
     def get_snapshot(self, *, force_quota_refresh: bool = False) -> dict[str, Any]:

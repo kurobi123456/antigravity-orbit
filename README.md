@@ -161,9 +161,9 @@ python codex_bridge.py list
 
 ## 安装 Antigravity MCP App 插件
 
-本仓库在 [`examples/tribody-monitor-plugin/`](examples/tribody-monitor-plugin/) 提供了即用型插件模板：
+本仓库在 [`examples/antigravity-orbit-plugin/`](examples/antigravity-orbit-plugin/) 提供了即用型插件模板：
 
-1. 将 `examples/tribody-monitor-plugin/` 复制到 Antigravity 插件目录（通常为 `~/.gemini/config/plugins/tribody-monitor/`）。
+1. 将 `examples/antigravity-orbit-plugin/` 复制到 Antigravity 插件目录（通常为 `~/.gemini/config/plugins/antigravity-orbit/`）。
 2. 将目录内的 `mcp_config.example.json` 复制为 `mcp_config.json`，替换以下占位符：
    - `<PYTHON_BIN>`：本机 Python 3.10+ 可执行文件路径（如 `python3` 或 `/path/to/python`）
    - `<REPO_DIR>`：本仓库克隆后的绝对路径
@@ -174,7 +174,7 @@ python codex_bridge.py list
 
 ## 环境变量参考
 
-优先级：**CLI 参数 > 环境变量 > 跨平台内置默认值**。
+优先级：**CLI 参数 > 环境变量 > 跨平台内置默认值**（所有 `ORBIT_*` 环境变量均向下兼容旧前缀 `TRIBODY_*`）。
 
 | 环境变量 | 适用模块 | 说明 | 默认值 |
 |---|---|---|---|
@@ -182,16 +182,16 @@ python codex_bridge.py list
 | `CODEX_BRIDGE_WORKTREE_ROOT` | `codex_bridge.py` | Git Worktree 统一隔离根目录 | `<repo>/../_worktrees` |
 | `CODEX_BRIDGE_TRIBODY_DIR` | `codex_bridge.py` | 可选外部遥测目录（`data/inbox` 不存在时静默跳过） | `<repo>/../TriBody-Agents` |
 | `CODEX_BRIDGE_MODEL` | `codex_bridge.py` | `start` / `review` 默认 Codex 模型名 | `gpt-6.3-astra` |
-| `CODEX_BRIDGE_CODEX_BIN` | `codex_bridge.py` | CLI 调用的 `codex` 可执行文件路径（次优先 `TRIBODY_CODEX_BIN`） | `codex` |
-| `TRIBODY_AGY_BIN` | `quota_monitor.py` | `agy` CLI 可执行文件路径 | 自动探测 `PATH` 与平台默认路径 |
-| `TRIBODY_CODEX_BIN` | `quota_monitor.py` / `codex_bridge.py` | `codex` 可执行文件路径 | 自动探测 `PATH` 与平台默认路径 |
+| `CODEX_BRIDGE_CODEX_BIN` | `codex_bridge.py` | CLI 调用的 `codex` 可执行文件路径（次优先 `ORBIT_CODEX_BIN`） | `codex` |
+| `ORBIT_AGY_BIN` | `quota_monitor.py` | `agy` CLI 可执行文件路径（兼容 `TRIBODY_AGY_BIN`） | 自动探测 `PATH` 与平台默认路径 |
+| `ORBIT_CODEX_BIN` | `quota_monitor.py` / `codex_bridge.py` | `codex` 可执行文件路径（兼容 `TRIBODY_CODEX_BIN`） | 自动探测 `PATH` 与平台默认路径 |
 | `CODEX_HOME` | `quota_monitor.py` | Codex 本地配置与 `sessions/` 根目录 | `~/.codex` |
-| `TRIBODY_GEMINI_ROOT` | `quota_monitor.py` / `workspace_context_monitor.py` | Antigravity / Gemini 本地数据目录 | `~/.gemini` |
-| `TRIBODY_BRAIN_ROOT` | `workspace_context_monitor.py` | 会话日志 `brain/` 根目录 | `<TRIBODY_GEMINI_ROOT>/antigravity/brain` |
-| `TRIBODY_PROJECTS_ROOT` | `workspace_context_monitor.py` | 扫描活跃 Git 项目的上级目录 | `<repo>/..` |
-| `TRIBODY_REMOTE_DIR` | `workspace_context_monitor.py` | 可选远控状态目录（相对 `TRIBODY_PROJECTS_ROOT` 或绝对路径）；未设置时不渲染 | 未启用 |
-| `TRIBODY_MONITOR_HTML` | `mcp_app_server.py` | 覆盖前端单文件 HTML 产物路径 | `<repo>/ui/monitor.html` |
-| `TRIBODY_DISABLE_WARMUP` | `mcp_app_server.py` | 设为 `1` 时禁用启动后台额度预热（常用于测试） | 未设置 |
+| `ORBIT_GEMINI_ROOT` | `quota_monitor.py` / `workspace_context_monitor.py` | Antigravity / Gemini 本地数据目录（兼容 `TRIBODY_GEMINI_ROOT`） | `~/.gemini` |
+| `ORBIT_BRAIN_ROOT` | `workspace_context_monitor.py` | 会话日志 `brain/` 根目录（兼容 `TRIBODY_BRAIN_ROOT`） | `<ORBIT_GEMINI_ROOT>/antigravity/brain` |
+| `ORBIT_PROJECTS_ROOT` | `workspace_context_monitor.py` | 扫描活跃 Git 项目的上级目录（兼容 `TRIBODY_PROJECTS_ROOT`） | `<repo>/..` |
+| `ORBIT_REMOTE_DIR` | `workspace_context_monitor.py` | 可选远控状态目录（相对 `ORBIT_PROJECTS_ROOT` 或绝对路径）；未设置时不渲染 | 未启用 |
+| `ORBIT_MONITOR_HTML` | `mcp_app_server.py` | 覆盖前端单文件 HTML 产物路径（兼容 `TRIBODY_MONITOR_HTML`） | `<repo>/ui/monitor.html` |
+| `ORBIT_DISABLE_WARMUP` | `mcp_app_server.py` | 设为 `1` 时禁用启动后台额度预热（常用于测试，兼容 `TRIBODY_DISABLE_WARMUP`） | 未设置 |
 
 ---
 
@@ -207,7 +207,7 @@ antigravity-orbit/
 │   └── monitor.html                # 预编译单文件零外链 MCP App 面板（开箱即用）
 ├── web-src/                        # 前端源码（@modelcontextprotocol/ext-apps + esbuild）
 ├── examples/
-│   └── tribody-monitor-plugin/     # Antigravity 插件配置模板（plugin.json / mcp_config / logo）
+│   └── antigravity-orbit-plugin/   # Antigravity 插件配置模板（plugin.json / mcp_config / logo）
 ├── tests/                          # unittest 单元测试与真实 MCP stdio 集成测试
 ├── state/                          # 本地运行时状态目录（由 .gitignore 忽略）
 ├── pyproject.toml

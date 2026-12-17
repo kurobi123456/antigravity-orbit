@@ -24,17 +24,17 @@ if str(BASE_DIR) not in sys.path:
 import codex_bridge  # noqa: E402
 from quota_monitor import QuotaMonitorService  # noqa: E402
 
-UI_RESOURCE_URI = "ui://codex-bridge/monitor.html"
+UI_RESOURCE_URI = "ui://antigravity-orbit/monitor.html"
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 DEFAULT_HTML_PATH = BASE_DIR / "ui" / "monitor.html"
-SERVER_INFO = {"name": "tribody-monitor", "version": "1.0.0"}
+SERVER_INFO = {"name": "antigravity-orbit", "version": "0.1.0"}
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 
 
 def _log(msg: str) -> None:
     """安全输出服务端日志到 stderr。"""
     try:
-        sys.stderr.write(f"[tribody-monitor] {msg}\n")
+        sys.stderr.write(f"[antigravity-orbit] {msg}\n")
         sys.stderr.flush()
     except Exception:
         pass
@@ -74,7 +74,7 @@ def _format_snapshot_summary(snapshot: dict[str, Any]) -> str:
     )
 
 
-class TribodyMonitorMcpServer:
+class AntigravityOrbitMcpServer:
     """MCP App JSON-RPC 2.0 协议处理器。"""
 
     def __init__(
@@ -90,7 +90,10 @@ class TribodyMonitorMcpServer:
             if state_dir is not None
             else (Path(env_state).expanduser().resolve() if env_state else codex_bridge.DEFAULT_STATE_DIR)
         )
-        env_html = os.environ.get("TRIBODY_MONITOR_HTML", "").strip()
+        env_html = (
+            os.environ.get("ORBIT_MONITOR_HTML", "").strip()
+            or os.environ.get("TRIBODY_MONITOR_HTML", "").strip()
+        )
         self.html_path = (
             Path(html_path).expanduser().resolve()
             if html_path is not None
@@ -386,15 +389,22 @@ class TribodyMonitorMcpServer:
             }
 
 
-def serve_stdio(server: TribodyMonitorMcpServer | None = None) -> int:
+TribodyMonitorMcpServer = AntigravityOrbitMcpServer
+
+
+def serve_stdio(server: AntigravityOrbitMcpServer | None = None) -> int:
     """运行基于 stdio 的并发无缓冲 UTF-8 JSON-RPC 2.0 服务循环。
 
     使用线程池并发处理请求并用写锁保证 stdout 每行 JSON 原子输出，
     彻底避免慢速额度刷新（agy/codex）阻塞毫秒级实时上下文体检（get_context_health）。
     """
-    srv = server or TribodyMonitorMcpServer()
+    srv = server or AntigravityOrbitMcpServer()
     # 生产常驻模式后台预热额度缓存（不阻塞 initialize 与首屏响应）
-    if os.environ.get("TRIBODY_DISABLE_WARMUP", "") != "1":
+    disable_warmup = (
+        os.environ.get("ORBIT_DISABLE_WARMUP", "").strip()
+        or os.environ.get("TRIBODY_DISABLE_WARMUP", "").strip()
+    )
+    if disable_warmup != "1":
         try:
             srv.service.warm_quotas_async()
         except Exception:

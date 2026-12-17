@@ -117,7 +117,7 @@ def _environment(root):
     if repos:
         with ThreadPoolExecutor(max_workers=6) as pool:
             projects = list(pool.map(_project, repos[:6]))
-    remote_dir_raw = os.getenv("TRIBODY_REMOTE_DIR", "").strip()
+    remote_dir_raw = os.getenv("ORBIT_REMOTE_DIR", "").strip() or os.getenv("TRIBODY_REMOTE_DIR", "").strip()
     if not remote_dir_raw:
         remote_control = {
             "enabled": False,
@@ -540,8 +540,18 @@ def _servers(path, source):
 
 def collect_context_health(brain_root=None, gemini_root=None):
     """超轻量实时上下文体检（不扫描 git 仓库与 MCP 连接器，自定义项计数带 30s 缓存，耗时 <10ms）。"""
-    gemini = Path(gemini_root or os.getenv("TRIBODY_GEMINI_ROOT") or Path.home() / ".gemini")
-    brain = Path(brain_root or os.getenv("TRIBODY_BRAIN_ROOT") or gemini / "antigravity/brain")
+    gemini = Path(
+        gemini_root
+        or os.getenv("ORBIT_GEMINI_ROOT")
+        or os.getenv("TRIBODY_GEMINI_ROOT")
+        or Path.home() / ".gemini"
+    )
+    brain = Path(
+        brain_root
+        or os.getenv("ORBIT_BRAIN_ROOT")
+        or os.getenv("TRIBODY_BRAIN_ROOT")
+        or gemini / "antigravity/brain"
+    )
     config = gemini / "config"
     plugins = _directories(config / "plugins")
     health = _health(brain, gemini)
@@ -550,14 +560,25 @@ def collect_context_health(brain_root=None, gemini_root=None):
 
 
 def collect_workspace_context(projects_root=None, brain_root=None, gemini_root=None):
-    """参数优先于 TRIBODY_PROJECTS_ROOT、TRIBODY_BRAIN_ROOT、TRIBODY_GEMINI_ROOT。"""
+    """参数优先于 ORBIT_*（兼容 TRIBODY_*）环境变量。"""
     projects = Path(
         projects_root
+        or os.getenv("ORBIT_PROJECTS_ROOT")
         or os.getenv("TRIBODY_PROJECTS_ROOT")
         or Path(__file__).resolve().parent.parent
     )
-    gemini = Path(gemini_root or os.getenv("TRIBODY_GEMINI_ROOT") or Path.home() / ".gemini")
-    brain = Path(brain_root or os.getenv("TRIBODY_BRAIN_ROOT") or gemini / "antigravity/brain")
+    gemini = Path(
+        gemini_root
+        or os.getenv("ORBIT_GEMINI_ROOT")
+        or os.getenv("TRIBODY_GEMINI_ROOT")
+        or Path.home() / ".gemini"
+    )
+    brain = Path(
+        brain_root
+        or os.getenv("ORBIT_BRAIN_ROOT")
+        or os.getenv("TRIBODY_BRAIN_ROOT")
+        or gemini / "antigravity/brain"
+    )
     config = gemini / "config"
     plugins = _directories(config / "plugins")
     health = _health(brain, gemini)

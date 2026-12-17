@@ -1,24 +1,24 @@
 # Antigravity Orbit（反重力星盘）架构与状态台账（STATUS.md）
 
-> **定位**：Antigravity 原生内嵌 MCP App 插件「Antigravity Orbit · 三池监工台（`tribody-monitor`）」+ 零依赖 Codex CLI `git worktree` 隔离续缓存编排器。
-> **最后更新**：2026-12-17（当前稳定基线：v0.1.0，23/23 单测全绿，已完成开源去本机化与品牌升级）。
+> **定位**：Antigravity 原生内嵌 MCP App 插件「Antigravity Orbit · 三池监工台（`antigravity-orbit`）」+ 零依赖 Codex CLI `git worktree` 隔离续缓存编排器。
+> **最后更新**：2026-12-17（当前稳定基线：v0.1.0，已完成并发星轨 0.5s 实时心跳修复与插件标识统一至 `antigravity-orbit`）。
 
 ---
 
 ## 一、目录与部署架构
 
-项目核心代码与构建产物均集中在仓库根目录；Antigravity 插件配置模板位于 `examples/tribody-monitor-plugin/`（使用时再注册到用户本地 `~/.gemini/config/plugins/tribody-monitor/`）：
+项目核心代码与构建产物均集中在仓库根目录；Antigravity 插件配置模板位于 `examples/antigravity-orbit-plugin/`（使用时再注册到用户本地 `~/.gemini/config/plugins/antigravity-orbit/`）：
 
 | 位置 | 文件 / 目录 | 职责说明 |
 | :--- | :--- | :--- |
 | **仓库主体** | `codex_bridge.py` | 纯 Python 标准库 CLI（`start`/`resume`/`review`/`inspect`/`merge`/`cleanup`/`list`/`quota`），实现 `git worktree` 隔离、`session_id` 续缓存、`--max-rounds 6` 熔断、主仓洁净与测试门禁合并，支持环境变量覆盖默认路径与模型 |
 | | `quota_monitor.py` | 三池实时额度与忙闲采集引擎：Gemini & Claude（`agy usage --json`）、Codex Plus（优先 `codex app-server` JSON-RPC，降级 `~/.codex/sessions/**/*.jsonl` 尾部 `rate_limits`）；内置 45s **Stale-While-Revalidate** 异步缓存与双池并行采集 |
 | | `workspace_context_monitor.py` | 上下文体检与工作区只读采集：直读 `transcript.jsonl` 最新 `PLANNER_RESPONSE` 官方实测 token + `CHECKPOINT` 压缩计数（140K 警戒 / 180K 参考线，不按字数催压）；结合 `annotations/*.pbtxt` 的 `last_user_view_time` 纳秒落盘序与状态差分防乒乓，实现切会话自动跟随 |
-| | `mcp_app_server.py` | 纯标准库 UTF-8 无缓冲 MCP App stdio 服务端（6 线程并发 + stdout 写锁原子输出，启动后台预热额度），提供资源 `ui://codex-bridge/monitor.html` 与 5 个工具：`open_monitor`（`aux_pane` + `global`）、`get_snapshot`、`get_context_health`、`inspect_task`、`cleanup_task`（后 4 个为 `app-only`） |
-| | `web-src/` → `ui/monitor.html` | 官方 `@modelcontextprotocol/ext-apps` + `esbuild` 打包为唯一零外链单文件 HTML（兼容默认 CSP `default-src 'none'`）；前端 **0.5s 独立心跳**刷新上下文体检 + **15s** 全量同步额度/项目/任务，带 `contextSeq` 防慢快照回滚竞态 |
-| | `tests/` | `test_codex_bridge.py` + `test_quota_and_mcp.py`（含真实 MCP stdio 握手、同毫秒切会话防乒乓、SWR 过期防死锁、去本机化环境变量覆盖测试） |
+| | `mcp_app_server.py` | 纯标准库 UTF-8 无缓冲 MCP App stdio 服务端（6 线程并发 + stdout 写锁原子输出，启动后台预热额度），提供资源 `ui://antigravity-orbit/monitor.html` 与 5 个工具：`open_monitor`（`aux_pane` + `global`）、`get_snapshot`、`get_context_health`、`inspect_task`、`cleanup_task`（后 4 个为 `app-only`） |
+| | `web-src/` → `ui/monitor.html` | 官方 `@modelcontextprotocol/ext-apps` + `esbuild` 打包为唯一零外链单文件 HTML（兼容默认 CSP `default-src 'none'`）；前端 **0.5s 独立心跳**同步上下文体检与并发活跃星轨 + **15s** 全量同步额度/项目/任务，带 `contextSeq` 防慢快照回滚竞态 |
+| | `tests/` | `test_codex_bridge.py` + `test_quota_and_mcp.py`（含真实 MCP stdio 握手、同毫秒切会话防乒乓、并发星轨与 Claude 分流、SWR 过期防死锁、去本机化环境变量覆盖测试） |
 | | `state/` | 运行期本地状态目录（已由 `.gitignore` 忽略） |
-| **插件模板** | `examples/tribody-monitor-plugin/` | `plugin.json`、`mcp_config.example.json`、`assets/logo.svg` |
+| **插件模板** | `examples/antigravity-orbit-plugin/` | `plugin.json`、`mcp_config.example.json`、`assets/logo.svg` |
 
 ---
 
@@ -50,11 +50,11 @@ Push-Location web-src; node build.mjs; Pop-Location
 # 2. 运行全部单元测试
 python -m unittest discover -s tests -v
 
-# 3. 修改 Python 后端后热重启运行中的 tribody-monitor MCP 服务（需在 Antigravity 终端内执行）
+# 3. 修改 Python 后端后热重启运行中的 antigravity-orbit MCP 服务（需在 Antigravity 终端内执行）
 if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
   Invoke-RestMethod -Method Post -Uri "http://$($env:ANTIGRAVITY_LS_ADDRESS)/exa.language_server_pb.LanguageServerService/RefreshMcpServers" `
     -Headers @{"x-codeium-csrf-token"=$env:ANTIGRAVITY_CSRF_TOKEN} `
-    -ContentType "application/json" -Body '{"serverName":"tribody-monitor_monitor"}'
+    -ContentType "application/json" -Body '{"serverName":"antigravity-orbit_monitor"}'
 }
 
 # 4. 命令行查看三池实时额度与 Codex 任务列表
@@ -69,5 +69,6 @@ python codex_bridge.py list
 - [x] 三池实时额度采集（Gemini / Codex Plus / Claude）与原生 Antigravity MCP App 侧边栏落地
 - [x] 上下文体检改用 `transcript.jsonl` 官方实测 `token` + 140K/180K 参考线 + 防二次压缩提醒
 - [x] 0.5s 轻量并发心跳 + 同毫秒切会话自动跟随 + Stale-While-Revalidate 异步缓存
-- [x] 去本机化改造（跨平台路径探测、环境变量覆写、`TRIBODY_REMOTE_DIR` 可选开关、开源文档与插件模板）
+- [x] 去本机化改造（跨平台路径探测、环境变量覆写、`ORBIT_REMOTE_DIR` 可选开关、开源文档与插件模板）
 - [x] Git 初始化与 `.gitignore`、`LICENSE`、`pyproject.toml` 补齐
+- [x] 并发星轨 0.5s 心跳同步、防重叠最大角间隙分配、Claude 池模型分流与插件标识统一至 `antigravity-orbit`
