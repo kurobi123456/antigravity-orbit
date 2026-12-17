@@ -4,7 +4,66 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Orbit · 三池监工台', version: '0.1.0' }, {});
+const IS_HTTP_MODE = document.querySelector('meta[name="orbit-transport"]')?.content === 'http';
+const API_TOKEN = document.querySelector('meta[name="orbit-api-token"]')?.content || '';
+document.body.dataset.mode = IS_HTTP_MODE ? 'http' : 'mcp';
+const app = IS_HTTP_MODE ? null : new App({ name: 'Antigravity Orbit · 三池监工台', version: '0.2.0' }, {});
+
+async function callBackendTool(name, args = {}) {
+  if (!IS_HTTP_MODE) return app.callServerTool({ name, arguments: args });
+
+  const options = { cache: 'no-store', headers: { 'X-Orbit-Token': API_TOKEN } };
+  let path;
+  switch (name) {
+    case 'get_snapshot':
+      path = `/api/snapshot?force=${args.force_quota_refresh ? '1' : '0'}`;
+      break;
+    case 'get_context_health':
+      path = '/api/context-health';
+      break;
+    case 'inspect_task':
+      path = `/api/tasks/inspect?task_id=${encodeURIComponent(args.task_id || '')}`;
+      break;
+    case 'cleanup_task':
+      path = '/api/tasks/cleanup';
+      options.method = 'POST';
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify({ task_id: args.task_id, force: args.force ?? false });
+      break;
+    default:
+      throw new Error(`未知工具 ${name}`);
+  }
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(`HTTP ${response.status} ${error?.error || response.statusText}`);
+  }
+  const data = await response.json();
+  return { structuredContent: data, isError: data?.ok === false || data?.cleanup?.ok === false };
+}
+
+function initWebTheme() {
+  const button = document.getElementById('theme-toggle');
+  let saved;
+  try {
+    saved = localStorage.getItem('orbit-theme');
+  } catch { /* 浏览器可能禁用本地存储 */ }
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    button.textContent = theme === 'dark' ? '☀ 浅色' : '☾ 深色';
+    button.title = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题';
+  }
+  setTheme(saved === 'dark' || saved === 'light'
+    ? saved : window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  button.addEventListener('click', () => {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    setTheme(theme);
+    try {
+      localStorage.setItem('orbit-theme', theme);
+    } catch { /* 当前页面仍可切换 */ }
+  });
+}
 
 const state = {
   snapshot: null,
@@ -603,10 +662,7 @@ async function refreshContextHealth() {
   contextPolling = true;
   const reqSeq = ++contextReqSeq;
   try {
-    const res = await app.callServerTool({
-      name: 'get_context_health',
-      arguments: {},
-    });
+    const res = await callBackendTool('get_context_health');
     const health = res?.structuredContent?.context_health;
     const activity = res?.structuredContent?.activity;
     if ((health || activity) && reqSeq >= appliedContextSeq) {
@@ -654,10 +710,7 @@ async function refreshSnapshot(forceQuotaRefresh = false) {
   if (showSpinner) setLoading(true);
   const reqSeq = ++contextReqSeq;
   try {
-    const res = await app.callServerTool({
-      name: 'get_snapshot',
-      arguments: { force_quota_refresh: Boolean(forceQuotaRefresh) },
-    });
+    const res = await callBackendTool('get_snapshot', { force_quota_refresh: Boolean(forceQuotaRefresh) });
     if (res && res.structuredContent) {
       const incoming = res.structuredContent;
       // 防止慢回来的全量快照覆盖期间已被 0.5s 心跳更新过的会话上下文与星轨活跃任务
@@ -714,10 +767,7 @@ dom.tasksList.addEventListener('click', async (event) => {
     state.busyTasks.add(taskId);
     renderTasks(state.snapshot);
     try {
-      const res = await app.callServerTool({
-        name: 'inspect_task',
-        arguments: { task_id: taskId },
-      });
+      const res = await callBackendTool('inspect_task', { task_id: taskId });
       state.expandedDetails.set(taskId, res?.structuredContent || { ok: false, message: '无返回数据' });
     } catch (err) {
       state.expandedDetails.set(taskId, { ok: false, message: String(err?.message || err) });
@@ -747,10 +797,7 @@ dom.tasksList.addEventListener('click', async (event) => {
     state.busyTasks.add(taskId);
     renderTasks(state.snapshot);
     try {
-      const res = await app.callServerTool({
-        name: 'cleanup_task',
-        arguments: { task_id: taskId, force },
-      });
+      const res = await callBackendTool('cleanup_task', { task_id: taskId, force });
       const payload = res?.structuredContent;
       if (payload?.snapshot) {
         state.snapshot = payload.snapshot;
@@ -1311,31 +1358,36 @@ function startOrbitCanvas() {
 }
 
 /* 严格按照 MCP App SDK 生命周期：先注册处理器，再 connect() */
-app.ontoolinput = ({ arguments: args }) => {
-  if (args && args.force_quota_refresh) {
-    setLoading(true);
-  }
-};
+if (app) {
+  app.ontoolinput = ({ arguments: args }) => {
+    if (args && args.force_quota_refresh) {
+      setLoading(true);
+    }
+  };
 
-app.ontoolresult = (result) => {
-  setLoading(false);
-  const sc = result?.structuredContent;
-  if (sc && sc.pools) {
-    renderSnapshot(sc);
-  } else if (sc && sc.snapshot && sc.snapshot.pools) {
-    renderSnapshot(sc.snapshot);
-  }
-};
+  app.ontoolresult = (result) => {
+    setLoading(false);
+    const sc = result?.structuredContent;
+    if (sc && sc.pools) {
+      renderSnapshot(sc);
+    } else if (sc && sc.snapshot && sc.snapshot.pools) {
+      renderSnapshot(sc.snapshot);
+    }
+  };
 
-app.onhostcontextchanged = (ctx) => {
-  applyThemeContext(ctx);
-};
+  app.onhostcontextchanged = (ctx) => {
+    applyThemeContext(ctx);
+  };
+}
 
 async function bootstrap() {
+  if (IS_HTTP_MODE) initWebTheme();
   startOrbitCanvas();
   try {
-    await app.connect();
-    applyThemeContext(app.getHostContext());
+    if (app) {
+      await app.connect();
+      applyThemeContext(app.getHostContext());
+    }
     if (!state.snapshot) {
       // 首屏并行拉上下文体检（~40ms 秒开）与全量快照，不等额度接口
       refreshContextHealth();

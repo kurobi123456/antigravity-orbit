@@ -27,7 +27,7 @@ from quota_monitor import QuotaMonitorService  # noqa: E402
 UI_RESOURCE_URI = "ui://antigravity-orbit/monitor.html"
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 DEFAULT_HTML_PATH = BASE_DIR / "ui" / "monitor.html"
-SERVER_INFO = {"name": "antigravity-orbit", "version": "0.1.0"}
+SERVER_INFO = {"name": "antigravity-orbit", "version": "0.2.0"}
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 
 

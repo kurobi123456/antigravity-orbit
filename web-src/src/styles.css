@@ -65,6 +65,34 @@ html, body {
   flex-wrap: wrap;
 }
 
+.web-controls {
+  display: none;
+}
+
+body[data-mode="http"] .web-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.web-badge {
+  font-size: 11px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+
+@media (min-width: 760px) {
+  body[data-mode="http"] .shell {
+    max-width: 920px;
+    margin: 0 auto;
+    padding-top: 24px;
+  }
+}
+
 .brand {
   display: flex;
   align-items: center;
