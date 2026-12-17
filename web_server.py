@@ -32,7 +32,7 @@ ROUTES = {
 
 
 def is_loopback_host(host: str) -> bool:
-    return host in ("127.0.0.1", "localhost", "::1", "[::1]")
+    return host.strip().lower() in ("127.0.0.1", "localhost", "::1", "[::1]")
 
 
 def inject_web_meta(html_text: str, api_token: str) -> str:
@@ -76,6 +76,7 @@ class OrbitWebServer(ThreadingHTTPServer):
     def __init__(self, server_address, *, state_dir=None, html_path=None, service=None,
                  api_token=None, allow_remote=False, verbose=False, disable_warmup=False):
         host, port = server_address
+        host = host.strip()
         if not allow_remote and not is_loopback_host(host):
             raise ValueError("非回环地址必须显式指定 --allow-remote")
         if not 0 <= port <= 65535:
@@ -135,6 +136,8 @@ class OrbitWebRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _error(self, status, message):
+        if self.command == "POST" and status >= 400:
+            self.close_connection = True
         self._send(status, {"ok": False, "error": message})
         if self.command == "POST" and self.close_connection:
             # 提前拒绝时先送出响应，再限量丢弃在途数据，避免 Windows 直接重置连接。
@@ -245,7 +248,7 @@ def run_server(host=DEFAULT_HOST, port=DEFAULT_PORT, *, state_dir=None, html_pat
                allow_remote=False, open_browser=True, quiet=False, **options) -> int:
     with create_server(host, port, state_dir=state_dir, html_path=html_path,
                        allow_remote=allow_remote, **options) as server:
-        display_host = DEFAULT_HOST if host == "0.0.0.0" else host
+        display_host = DEFAULT_HOST if host == "0.0.0.0" else ("::1" if host == "::" else host)
         if ":" in display_host and not display_host.startswith("["):
             display_host = f"[{display_host}]"
         url = f"http://{display_host}:{server.server_port}/"
