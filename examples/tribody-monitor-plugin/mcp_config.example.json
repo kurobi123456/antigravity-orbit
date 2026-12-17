@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "monitor": {
+      "command": "<PYTHON_BIN>",
+      "args": ["-u", "<REPO_DIR>/mcp_app_server.py"],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "TRIBODY_AGY_BIN": "<OPTIONAL_AGY_BIN>",
+        "TRIBODY_PROJECTS_ROOT": "<OPTIONAL_PROJECTS_ROOT>"
+      }
+    }
+  }
+}

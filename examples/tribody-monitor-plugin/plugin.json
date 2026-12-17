@@ -1,0 +1,11 @@
+{
+  "name": "tribody-monitor",
+  "displayName": "三池监工台",
+  "description": "原生内嵌 Antigravity 侧边栏的三池实时额度（Gemini / Codex Plus / Claude）与 Codex Bridge 隔离任务监控面板。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开三池监工台查看 Gemini、Codex Plus 和 Claude 实时额度",
+    "帮我查看当前所有 Codex 隔离任务与 Prompt Cache 命中率",
+    "根据当前三池剩余额度建议下一阶段任务的模型路由"
+  ]
+}

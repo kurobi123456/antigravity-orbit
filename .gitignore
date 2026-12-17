@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Node / 前端构建缓存
+web-src/node_modules/
+web-src/.build-*
+npm-debug.log*
+
+# 运行期状态与日志产物
+state/tasks.json
+state/outputs/
+state/*.tmp
+state/*.lock
+
+# 系统与本地环境文件
+.DS_Store
+Thumbs.db
+.env
+.env.local
+*.zip

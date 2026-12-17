@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>三池监工台</title>
+    <style>/*__INLINE_CSS__*/</style>
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="pulse-dot" id="live-dot" title="实时连接状态"></span>
+          <h1 class="brand-title">三池监工台</h1>
+          <span class="brand-sub" id="sync-time">同步中...</span>
+        </div>
+        <button id="refresh-btn" class="btn-refresh" type="button" title="强制刷新三池实时额度">
+          <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span id="refresh-label">刷新额度</span>
+        </button>
+      </header>
+
+      <section class="orbit-card" aria-label="三体实时星轨">
+        <canvas id="orbit-canvas"></canvas>
+        <div id="orbit-tooltip" class="orbit-tooltip" role="tooltip" hidden></div>
+        <div class="orbit-legend" id="orbit-legend"></div>
+      </section>
+
+      <section class="pools-grid" id="pools-grid" aria-label="三池双窗额度">
+        <div class="skeleton-card">正在读取 Gemini / Codex Plus / Claude 实时额度...</div>
+      </section>
+
+      <section class="advice-bar ok" id="advice-bar" aria-live="polite">
+        <span class="advice-badge" id="advice-badge">就绪</span>
+        <span class="advice-text" id="advice-text">正在初始化三池路由建议...</span>
+      </section>
+
+      <section class="inspector" id="inspector" aria-label="工作区与上下文体检" hidden></section>
+
+      <section class="tasks-section" aria-label="Codex Bridge 隔离任务">
+        <div class="section-header">
+          <h2 class="section-title">Codex Bridge 隔离任务</h2>
+          <span class="section-count" id="tasks-count">0 项</span>
+        </div>
+        <div class="tasks-list" id="tasks-list">
+          <div class="empty-state">加载任务列表中...</div>
+        </div>
+      </section>
+    </div>
+    <script>/*__INLINE_JS__*/</script>
+  </body>
+</html>

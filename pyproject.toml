@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-bridge"
+version = "0.1.0"
+description = "Lightweight cross-agent bridge (Antigravity <-> Codex CLI) with git worktree isolation, Prompt Cache reuse, and Tri-Pool quota & context monitor MCP App."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["codex", "antigravity", "mcp", "mcp-app", "git-worktree", "ai-agent"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Build Tools",
+]
+
+[project.scripts]
+codex-bridge = "codex_bridge:main"
+tribody-monitor-mcp = "mcp_app_server:serve_stdio"
+
+[tool.setuptools]
+py-modules = [
+    "codex_bridge",
+    "quota_monitor",
+    "workspace_context_monitor",
+    "mcp_app_server",
+]
