@@ -3,14 +3,23 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "codex-bridge"
+name = "antigravity-orbit"
 version = "0.1.0"
-description = "Lightweight cross-agent bridge (Antigravity <-> Codex CLI) with git worktree isolation, Prompt Cache reuse, and Tri-Pool quota & context monitor MCP App."
+description = "Antigravity Orbit: zero-dependency cross-agent orchestration (Antigravity <-> Codex CLI) with git worktree isolation, Prompt Cache reuse, and a Tri-Pool quota & context monitor MCP App."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["codex", "antigravity", "mcp", "mcp-app", "git-worktree", "ai-agent"]
+keywords = [
+    "antigravity",
+    "codex",
+    "mcp",
+    "mcp-app",
+    "git-worktree",
+    "prompt-cache",
+    "ai-agent",
+    "quota-monitor",
+]
 classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
@@ -21,7 +30,14 @@ classifiers = [
     "Topic :: Software Development :: Build Tools",
 ]
 
+[project.urls]
+Homepage = "https://github.com/kurobi123456/antigravity-orbit"
+Repository = "https://github.com/kurobi123456/antigravity-orbit"
+Issues = "https://github.com/kurobi123456/antigravity-orbit/issues"
+
 [project.scripts]
+antigravity-orbit = "codex_bridge:main"
+antigravity-orbit-mcp = "mcp_app_server:serve_stdio"
 codex-bridge = "codex_bridge:main"
 tribody-monitor-mcp = "mcp_app_server:serve_stdio"
 

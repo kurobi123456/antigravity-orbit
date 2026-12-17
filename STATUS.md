@@ -1,7 +1,7 @@
-# 三池监工台 & Codex Bridge 项目架构与状态台账（STATUS.md）
+# Antigravity Orbit（反重力星盘）架构与状态台账（STATUS.md）
 
-> **定位**：Antigravity 原生内嵌 MCP App 插件「三池监工台（`tribody-monitor`）」+ 零依赖 Codex Plus `git worktree` 隔离续缓存桥接器。
-> **最后更新**：2026-12-17（当前稳定基线：23/23 单测全绿，已完成开源去本机化）。
+> **定位**：Antigravity 原生内嵌 MCP App 插件「Antigravity Orbit · 三池监工台（`tribody-monitor`）」+ 零依赖 Codex CLI `git worktree` 隔离续缓存编排器。
+> **最后更新**：2026-12-17（当前稳定基线：v0.1.0，23/23 单测全绿，已完成开源去本机化与品牌升级）。
 
 ---
 
